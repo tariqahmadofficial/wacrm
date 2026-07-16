@@ -259,11 +259,10 @@ export async function POST(request: Request) {
       encryptedVerifyToken = verify_token ? encrypt(verify_token) : null
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unknown encryption error'
-      console.error('Encryption failed:', message)
+      console.error('[whatsapp/config POST] Encryption failed:', message)
       return NextResponse.json(
         {
-          error:
-            'Failed to encrypt token. Check that ENCRYPTION_KEY is a valid 64-character hex string in your environment variables.',
+          error: `Failed to encrypt token: ${message}`,
         },
         { status: 500 }
       )

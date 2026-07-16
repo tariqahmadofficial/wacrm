@@ -26,7 +26,45 @@ import crypto from 'crypto'
  *   `src/app/api/whatsapp/send/route.ts`.
  */
 
-const ENCRYPTION_KEY = process.env.ENCRYPTION_KEY!
+const RAW_KEY = process.env.ENCRYPTION_KEY
+
+function getEncryptionKey(): Buffer {
+  if (!RAW_KEY || RAW_KEY.trim().length === 0) {
+    console.error(
+      '[encryption] ENCRYPTION_KEY is missing or empty. ' +
+      'Pass a 64-character hex string (32 bytes for AES-256).',
+    )
+    throw new Error(
+      'ENCRYPTION_KEY environment variable is not set or is empty.',
+    )
+  }
+
+  const trimmed = RAW_KEY.trim()
+  console.debug(
+    `[encryption] ENCRYPTION_KEY: raw-length=${RAW_KEY.length} trimmed-length=${trimmed.length}`,
+  )
+
+  let key: Buffer
+  try {
+    key = Buffer.from(trimmed, 'hex')
+  } catch {
+    throw new Error(
+      `ENCRYPTION_KEY is not valid hex. Value: "${trimmed.slice(0, 4)}...${trimmed.slice(-4)}" length=${trimmed.length}`,
+    )
+  }
+
+  console.debug(`[encryption] Key buffer length: ${key.length}`)
+
+  if (key.length !== 32) {
+    throw new Error(
+      `ENCRYPTION_KEY decoded to ${key.length} bytes, expected 32. ` +
+      'Make sure the value is exactly 64 hex characters (no quotes, no spaces).',
+    )
+  }
+
+  return key
+}
+
 // 12 bytes is the NIST-recommended IV length for GCM — keeps the
 // counter block well below 2^32 and matches the default web-crypto
 // behaviour, so any future port is straightforward.
@@ -35,12 +73,9 @@ const CBC_IV_LENGTH = 16
 const AUTH_TAG_LENGTH = 16
 
 export function encrypt(text: string): string {
+  const key = getEncryptionKey()
   const iv = crypto.randomBytes(GCM_IV_LENGTH)
-  const cipher = crypto.createCipheriv(
-    'aes-256-gcm',
-    Buffer.from(ENCRYPTION_KEY, 'hex'),
-    iv,
-  )
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv)
   let encrypted = cipher.update(text, 'utf8', 'hex')
   encrypted += cipher.final('hex')
   const authTag = cipher.getAuthTag()
@@ -48,10 +83,10 @@ export function encrypt(text: string): string {
 }
 
 export function decrypt(encryptedText: string): string {
+  const key = getEncryptionKey()
   const parts = encryptedText.split(':')
 
   if (parts.length === 3) {
-    // GCM — current format.
     const [ivHex, ctHex, tagHex] = parts
     const iv = Buffer.from(ivHex, 'hex')
     if (iv.length !== GCM_IV_LENGTH) {
@@ -65,11 +100,7 @@ export function decrypt(encryptedText: string): string {
         `Encrypted token has unexpected GCM auth-tag length ${authTag.length}`,
       )
     }
-    const decipher = crypto.createDecipheriv(
-      'aes-256-gcm',
-      Buffer.from(ENCRYPTION_KEY, 'hex'),
-      iv,
-    )
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv)
     decipher.setAuthTag(authTag)
     let decrypted = decipher.update(ctHex, 'hex', 'utf8')
     decrypted += decipher.final('utf8')
@@ -77,7 +108,6 @@ export function decrypt(encryptedText: string): string {
   }
 
   if (parts.length === 2) {
-    // CBC — legacy. Read-only; `encrypt()` never produces this shape.
     const [ivHex, ctHex] = parts
     const iv = Buffer.from(ivHex, 'hex')
     if (iv.length !== CBC_IV_LENGTH) {
@@ -85,11 +115,7 @@ export function decrypt(encryptedText: string): string {
         `Encrypted token has unexpected CBC IV length ${iv.length}`,
       )
     }
-    const decipher = crypto.createDecipheriv(
-      'aes-256-cbc',
-      Buffer.from(ENCRYPTION_KEY, 'hex'),
-      iv,
-    )
+    const decipher = crypto.createDecipheriv('aes-256-cbc', key, iv)
     let decrypted = decipher.update(ctHex, 'hex', 'utf8')
     decrypted += decipher.final('utf8')
     return decrypted
